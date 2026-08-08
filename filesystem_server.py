@@ -57,6 +57,17 @@ TOOLS = [
             "required": ["pattern"],
         },
     },
+    {
+        "name": "get_folder_size",
+        "description": "Recursively calculate the total size of a directory. Optionally break down sizes by immediate child.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Directory to measure. Defaults to home directory."},
+                "breakdown": {"type": "boolean", "description": "If true, also report the size of each immediate child entry. Default false."},
+            },
+        },
+    },
 ]
 
 
@@ -129,11 +140,57 @@ def tool_search_files(args):
     return "\n".join(matches) if matches else "(no matches)"
 
 
+def human_size(num_bytes):
+    size = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            return f"{size:.1f}{unit}" if unit != "B" else f"{int(size)}{unit}"
+        size /= 1024
+
+
+def dir_size(path):
+    total = 0
+    for dirpath, dirnames, filenames in os.walk(path, onerror=lambda e: None):
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            if not os.path.islink(full):
+                try:
+                    total += os.path.getsize(full)
+                except OSError:
+                    pass
+    return total
+
+
+def tool_get_folder_size(args):
+    path = resolve(args.get("path", ""))
+    if not os.path.isdir(path):
+        raise NotADirectoryError(f"'{path}' is not a directory")
+
+    if not args.get("breakdown"):
+        total = dir_size(path)
+        return f"{path}: {human_size(total)} ({total} bytes)"
+
+    rows = []
+    grand_total = 0
+    for name in sorted(os.listdir(path)):
+        full = os.path.join(path, name)
+        if os.path.islink(full):
+            continue
+        size = os.path.getsize(full) if os.path.isfile(full) else dir_size(full)
+        grand_total += size
+        rows.append((size, name))
+    rows.sort(reverse=True)
+    lines = [f"{human_size(size):>10}  {name}" for size, name in rows]
+    lines.append(f"{human_size(grand_total):>10}  TOTAL ({path})")
+    return "\n".join(lines)
+
+
 HANDLERS = {
     "list_directory": tool_list_directory,
     "read_file": tool_read_file,
     "get_file_info": tool_get_file_info,
     "search_files": tool_search_files,
+    "get_folder_size": tool_get_folder_size,
 }
 
 
